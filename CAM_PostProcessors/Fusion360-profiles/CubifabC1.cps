@@ -220,9 +220,9 @@ var subprograms = new Array();
 var gFormat = createFormat({prefix:"G", decimals:0});
 var mFormat = createFormat({prefix:"M", decimals:0});
 
-var xyzFormat = createFormat({decimals:(unit == MM ? 3 : 4)});
+var xyzFormat = createFormat({decimals:(unit == MM ? 3 : 4), type:FORMAT_REAL});
 var abcFormat = createFormat({decimals:3, type:FORMAT_REAL, scale:DEG});
-var feedFormat = createFormat({decimals:(unit == MM ? 1 : 2)});
+var feedFormat = createFormat({decimals:(unit == MM ? 1 : 2), type:FORMAT_REAL});
 var inverseTimeFormat = createFormat({decimals:3, type:FORMAT_REAL});
 var toolFormat = createFormat({decimals:0});
 var hFormat = createFormat({prefix:"H", decimals:0});
@@ -230,7 +230,7 @@ var diameterOffsetFormat = createFormat({prefix:"D", decimals:0});
 var rpmFormat = createFormat({decimals:0});
 var secFormat = createFormat({decimals:3, type:FORMAT_REAL, minDigitsRight:1}); // seconds for G04 X (0.001-9999.999)
 var milliFormat = createFormat({decimals:0}); // integer milliseconds for G82/G89 P (NO decimals per Alarm 4358)
-var peckFormat = createFormat({decimals:(unit == MM ? 3 : 4), forceDecimal:true});
+var peckFormat = createFormat({decimals:(unit == MM ? 3 : 4), type:FORMAT_REAL});
 var taperFormat = createFormat({decimals:1, scale:DEG});
 
 var xOutput = createOutputVariable({onchange:function() {state.retractedX = false;}, prefix:"X"}, xyzFormat);

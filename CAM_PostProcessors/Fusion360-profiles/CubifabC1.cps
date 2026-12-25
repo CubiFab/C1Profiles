@@ -10,13 +10,13 @@
   FORKID {154F7C00-6549-4c77-ADE0-79375FE5F2AA}
 */
 
-description = "Cubifab C1";
+description = "Cubifab C1 (3-Axis / 4-Axis)";
 vendor = "CubiFab";
 vendorUrl = "https://cubifab.com/";
-longDescription = "Milling post for CubFab CNC.";
+longDescription = "3-axis and 4-axis (A around X) Fanuc-compatible milling post processor for CubiFab C1 desktop CNC (300x200x150mm, 18000 RPM, 14-slot ATC, M101 auto-probe, G43/G49, M7/M8, G93 inverse time feed, canned drilling cycles).";
 
 // >>>>> INCLUDED FROM ../common/grbl.cps
-legal = "Copyright (C) 2012-2026 by Autodesk, Inc.";
+legal = "Copyright (C) 2012-2026 by Autodesk, Inc. / CubiFab C1 Profile";
 certificationLevel = 2;
 minimumRevision = 45917;
 
@@ -35,7 +35,7 @@ maximumCircularRadius = spatial(1000, MM);
 minimumCircularSweep = toRad(0.01);
 maximumCircularSweep = toRad(180);
 allowHelicalMoves = true;
-allowedCircularPlanes = undefined; // allow any circular motion
+allowedCircularPlanes = undefined; // controller supports G17 (XY), G18 (ZX), G19 (YZ) and helical arcs
 highFeedrate = (unit == MM) ? 5000 : 200;
 
 // user-defined properties
@@ -103,10 +103,92 @@ properties = {
   },
   useM06: {
     title      : "Output M6",
-    description: "Disable to disallow the output of M6 on tool changes. required for C1 ATC",
+    description: "Disable to disallow the output of M6 on tool changes. Required for C1 14-slot ATC.",
     group      : "preferences",
     type       : "boolean",
     value      : true,
+    scope      : "post"
+  },
+  useM101: {
+    title      : "Output M101 after tool change",
+    description: "Outputs M101 (CubiFab C1 auto tool length measurement) immediately after M6.",
+    group      : "preferences",
+    type       : "boolean",
+    value      : true,
+    scope      : "post"
+  },
+  spindleDwell: {
+    title      : "Spindle ramp-up dwell (sec)",
+    description: "Outputs G04 X<sec> immediately after M3/M4 to wait for spindle speed stabilization. Set 0 to disable.",
+    group      : "preferences",
+    type       : "number",
+    value      : 4.0,
+    scope      : "post"
+  },
+  optionalStop: {
+    title      : "Optional stop (M01)",
+    description: "Outputs M01 before tool changes.",
+    group      : "preferences",
+    type       : "boolean",
+    value      : false,
+    scope      : "post"
+  },
+  usePercentSign: {
+    title      : "Output % start/end markers",
+    description: "Outputs Fanuc '%' delimiters at program start and end.",
+    group      : "formats",
+    type       : "boolean",
+    value      : true,
+    scope      : "post"
+  },
+  useCycles: {
+    title      : "Use canned drilling cycles",
+    description: "Outputs native Fanuc canned drilling cycles (G81/G82/G83/G73/G84/G74/G85/G86/G89). Disable to expand to G0/G1 moves.",
+    group      : "preferences",
+    type       : "boolean",
+    value      : true,
+    scope      : "post"
+  },
+  hasAAxis: {
+    title      : "Rotary A-axis (when no Machine Config)",
+    description: "Enables 4-axis A rotary table (around X) when no Fusion Machine Configuration is attached. Ignored if a Machine Configuration is selected in Setup.",
+    group      : "multiAxis",
+    type       : "enum",
+    values     : [
+      {title:"None (3-Axis)", id:"none"},
+      {title:"A-Axis around X (0-360 deg rollover, breakpoint-resume friendly)", id:"wrap360"},
+      {title:"A-Axis around X (Continuous unlimited)", id:"continuous"}
+    ],
+    value: "none",
+    scope: "post"
+  },
+  multiAxisFeedMode: {
+    title      : "4-Axis simultaneous feed mode",
+    description: "Select feedrate mode for simultaneous 4-axis moves. 'G93 Inverse Time' outputs per-block F=1/t_min (recommended for constant surface feed).",
+    group      : "multiAxis",
+    type       : "enum",
+    values     : [
+      {title:"G93 Inverse Time (1/min, recommended)", id:"inverseTime"},
+      {title:"G94 Combined Feed (mm/min & deg/min)", id:"fpm"},
+      {title:"G94 Degrees Per Minute (DPM)", id:"dpm"}
+    ],
+    value: "inverseTime",
+    scope: "post"
+  },
+  maxAAxisFeed: {
+    title      : "Max A-axis angular velocity (deg/min)",
+    description: "Maximum A-axis rotational speed used to clamp G93/DPM feedrate calculations.",
+    group      : "multiAxis",
+    type       : "number",
+    value      : 3600,
+    scope      : "post"
+  },
+  maxInverseTimeFeed: {
+    title      : "Max G93 inverse time F value (1/min)",
+    description: "Upper limit for G93 inverse time feedrate F values to prevent controller overspeed alarm.",
+    group      : "multiAxis",
+    type       : "number",
+    value      : 9999.999,
     scope      : "post"
   },
   splitFile: {
@@ -124,11 +206,12 @@ properties = {
   }
 };
 
-// wcs definiton
+// wcs definition (G54-G59 + extended G54.1 P1-P48 per C1 controller manual)
 wcsDefinitions = {
   useZeroOffset: false,
   wcs          : [
-    {name:"Standard", format:"G", range:[54, 59]}
+    {name:"Standard", format:"G", range:[54, 59]},
+    {name:"Extended", format:"G54.1 P", range:[1, 48]}
   ]
 };
 
@@ -143,8 +226,11 @@ var feedFormat = createFormat({decimals:(unit == MM ? 1 : 2)});
 var inverseTimeFormat = createFormat({decimals:3, type:FORMAT_REAL});
 var toolFormat = createFormat({decimals:0});
 var hFormat = createFormat({prefix:"H", decimals:0});
+var diameterOffsetFormat = createFormat({prefix:"D", decimals:0});
 var rpmFormat = createFormat({decimals:0});
-var secFormat = createFormat({decimals:3, type:FORMAT_REAL}); // seconds - range 0.001-1000
+var secFormat = createFormat({decimals:3, type:FORMAT_REAL, minDigitsRight:1}); // seconds for G04 X (0.001-9999.999)
+var milliFormat = createFormat({decimals:0}); // integer milliseconds for G82/G89 P (NO decimals per Alarm 4358)
+var peckFormat = createFormat({decimals:(unit == MM ? 3 : 4), forceDecimal:true});
 var taperFormat = createFormat({decimals:1, scale:DEG});
 
 var xOutput = createOutputVariable({onchange:function() {state.retractedX = false;}, prefix:"X"}, xyzFormat);
@@ -165,29 +251,27 @@ var kOutput = createOutputVariable({prefix:"K", control:CONTROL_FORCE}, xyzForma
 var gMotionModal = createOutputVariable({}, gFormat); // modal group 1 // G0-G3, ...
 var gPlaneModal = createOutputVariable({onchange:function () {gMotionModal.reset();}}, gFormat); // modal group 2 // G17-19
 var gAbsIncModal = createOutputVariable({}, gFormat); // modal group 3 // G90-91
-var gFeedModeModal = createOutputVariable({}, gFormat); // modal group 5 // G93-94
+var gFeedModeModal = createOutputVariable({onchange:function () {forceFeed();}}, gFormat); // modal group 5 // G93-95 (reissue F on mode switch per Alarm 4463)
 var gUnitModal = createOutputVariable({}, gFormat); // modal group 6 // G20-21
+var gCycleModal = createOutputVariable({}, gFormat); // modal group 9 // G73, G74, G76, G80-G89
+var gRetractModal = createOutputVariable({}, gFormat); // modal group 10 // G98-99
 var fourthAxisClamp = createOutputVariable({}, mFormat);
 var fifthAxisClamp = createOutputVariable({}, mFormat);
 
 var settings = {
   coolant: {
-    // samples:
-    // {id: COOLANT_THROUGH_TOOL, on: 88, off: 89}
-    // {id: COOLANT_THROUGH_TOOL, on: [8, 88], off: [9, 89]}
-    // {id: COOLANT_THROUGH_TOOL, on: "M88 P3 (myComment)", off: "M89"}
     coolants: [
       {id:COOLANT_FLOOD, on:8},
-      {id:COOLANT_MIST},
+      {id:COOLANT_MIST, on:7},
       {id:COOLANT_THROUGH_TOOL},
-      {id:COOLANT_AIR},
-      {id:COOLANT_AIR_THROUGH_TOOL},
+      {id:COOLANT_AIR, on:7},
+      {id:COOLANT_AIR_THROUGH_TOOL, on:7},
       {id:COOLANT_SUCTION},
-      {id:COOLANT_FLOOD_MIST},
+      {id:COOLANT_FLOOD_MIST, on:[7, 8]},
       {id:COOLANT_FLOOD_THROUGH_TOOL},
       {id:COOLANT_OFF, off:9}
     ],
-    singleLineCoolant: false, // specifies to output multiple coolant codes in one line rather than in separate lines
+    singleLineCoolant: false, // output multiple coolant M-codes on separate lines for controller safety
   },
   retract: {
     cancelRotationOnRetracting: false, // specifies that rotations (G68) need to be canceled prior to retracting
@@ -210,27 +294,30 @@ var settings = {
     optimizeType          : OPTIMIZE_AXIS // can be set to OPTIMIZE_NONE, OPTIMIZE_BOTH, OPTIMIZE_TABLES, OPTIMIZE_HEADS, OPTIMIZE_AXIS. 'undefined' uses legacy rotations
   },
   comments: {
-    permittedCommentChars: " abcdefghijklmnopqrstuvwxyz0123456789.,=_-*:", // letters are not case sensitive, use option 'outputFormat' below. Set to 'undefined' to allow any character
+    permittedCommentChars: " abcdefghijklmnopqrstuvwxyz0123456789.,=_-*:/", // letters are not case sensitive, use option 'outputFormat' below. Set to 'undefined' to allow any character
     prefix               : "(", // specifies the prefix for the comment
     suffix               : ")", // specifies the suffix for the comment
     outputFormat         : "ignoreCase", // can be set to "upperCase", "lowerCase" and "ignoreCase". Set to "ignoreCase" to write comments without upper/lower case formatting
-    maximumLineLength    : 80 // the maximum number of characters allowed in a line, set to 0 to disable comment output
+    maximumLineLength    : 80 // safe margin below controller's 256-char limit (Alarm 4703)
   },
-  maximumSequenceNumber       : undefined, // the maximum sequence number (Nxxx), use 'undefined' for unlimited
-  maximumToolNumber           : 9999, // specifies the maximum allowed tool number
-  outputToolLengthCompensation: true, // specifies if tool length compensation code should be output (G43)
-  outputToolLengthOffset      : true, // specifies if tool length offset code should be output (Hxx)
+  maximumSequenceNumber       : 999999, // per manual Table 1-2 (N 0-999999)
+  maximumToolNumber           : 400, // H/D registers support 0-400; ATC slots 1-14 warned in onSection
+  maximumSpindleRPM           : 18000, // CubiFab C1 max spindle speed
+  outputToolLengthCompensation: true, // mandatory G43 per CubiFab C1 spec
+  outputToolLengthOffset      : true, // mandatory Hxx per CubiFab C1 spec
+  outputToolDiameterOffset    : true, // Dxx for G41/G42
+  supportsInverseTimeFeed     : true, // G93 inverse time feedrate supported
   supportsOptionalBlocks      : false, // specifies if optional block output is supported
   // fixed settings below, do not modify
-  supportsTCP                 : false, // this postprocessor does not support TCP
-  supportsRadiusCompensation  : false // this postprocessor does not support tool radius compensation
+  supportsTCP                 : false, // 4-axis non-TCP mode (use G43 Hxx)
+  supportsRadiusCompensation  : true // controller supports G41/G42/G40 on linear moves
 };
 
 function onOpen() {
   // define and enable machine configuration
   receivedMachineConfiguration = machineConfiguration.isReceived();
   if (typeof defineMachine == "function") {
-    defineMachine(); // hardcoded machine configuration
+    defineMachine(); // hardcoded machine configuration fallback
   }
   activateMachine(); // enable the machine optimizations and settings
 
@@ -238,6 +325,9 @@ function onOpen() {
     setWordSeparator("");
   }
 
+  if (getProperty("usePercentSign") && getProperty("splitFile") == "none") {
+    writeln("%");
+  }
   if (programName) {
     writeComment(programName);
   }
@@ -259,10 +349,24 @@ function onOpen() {
 function writeProgramStart() {
   forceModals();
   gUnitModal.reset();
-   writeBlock(gAbsIncModal.format(90), gFeedModeModal.format(getProperty("useG95") ? 95 : 94), gPlaneModal.format(17), lengthCompOutput.format(lengthCompCodes.cancel), gFormat.format(40), gFormat.format(80), gFormat.format(69));
-  //writeBlock(gAbsIncModal.format(90), gFeedModeModal.format(94));
-  writeBlock(gPlaneModal.format(17));
-  writeBlock(gUnitModal.format(unit == MM ? 21 : 20));
+  // G20/G21 MUST be on its own standalone block before any machining instructions (Controller Manual Alarm 4465)
+  switch (unit) {
+  case IN:
+    writeBlock(gUnitModal.format(20));
+    break;
+  case MM:
+    writeBlock(gUnitModal.format(21));
+    break;
+  }
+  writeBlock(
+    gAbsIncModal.format(90),
+    gFeedModeModal.format(94),
+    gPlaneModal.format(17),
+    lengthCompOutput.format(lengthCompCodes.cancel),
+    gFormat.format(40),
+    gFormat.format(80),
+    gFormat.format(69)
+  );
 }
 
 function onSection() {
@@ -323,10 +427,13 @@ function onSection() {
     // }
     // subprogram = _subprogram;
     subprograms.push(subprogram);
-    var path = FileSystem.getCombinedPath(FileSystem.getFolderPath(getOutputPath()), String(subprogram).replace(/[<>:"/\\|?*]/g, "") + "." + extension);
+    var path = FileSystem.getCombinedPath(FileSystem.getFolderPath(getOutputPath()), String(subprogram).replace(/[<>:"\/\\|?*]/g, "") + "." + extension);
     writeComment(localize("Load tool number " + tool.number + " and subprogram " + subprogram));
     redirectToFile(path);
 
+    if (getProperty("usePercentSign")) {
+      writeln("%");
+    }
     if (programName) {
       writeComment(programName);
     }
@@ -336,6 +443,10 @@ function onSection() {
 
     // absolute coordinates and feed per min
     writeProgramStart();
+  }
+
+  if (tool.number > 14) {
+    warning(subst(localize("Tool number T%1 exceeds CubiFab C1 14-slot ATC capacity (T1-T14)."), tool.number));
   }
 
   writeComment(getParameter("operation-comment", ""));
@@ -371,12 +482,156 @@ function onSection() {
 }
 
 function onDwell(seconds) {
-  var maxValue = 99999.999;
+  // Per C1 Controller Manual Section 3.2.7: G04 X_ accepts decimal seconds (0-9999.999);
+  // G04 P_ only accepts integer milliseconds (decimal P triggers Alarm 4358).
+  var maxValue = 9999.999;
   if (seconds > maxValue) {
     warning(subst(localize("Dwelling time of '%1' exceeds the maximum value of '%2' in operation '%3'"), seconds, maxValue, getParameter("operation-comment", "")));
   }
-  seconds = clamp(0.001, seconds, 99999.999);
-  writeBlock(gFormat.format(4), "P" + secFormat.format(seconds));
+  seconds = clamp(0.001, seconds, maxValue);
+  writeBlock(gFormat.format(4), "X" + secFormat.format(seconds));
+}
+
+function onCycle() {
+  writeBlock(gPlaneModal.format(17));
+}
+
+function getCommonCycle(x, y, z, r) {
+  forceXYZ();
+  return [xOutput.format(x), yOutput.format(y), zOutput.format(z), "R" + xyzFormat.format(r)];
+}
+
+function onCyclePoint(x, y, z) {
+  if (!getProperty("useCycles") || !isSameDirection(getRotation().forward, new Vector(0, 0, 1))) {
+    expandCyclePoint(x, y, z);
+    return;
+  }
+
+  if (isFirstCyclePoint()) {
+    repositionToCycleClearance(cycle, x, y, z);
+
+    var F = cycle.feedrate;
+    var P = !cycle.dwell ? 0 : clamp(1, Math.round(cycle.dwell * 1000), 9999999); // integer ms (no decimal per Alarm 4358)
+
+    switch (cycleType) {
+    case "drilling":
+      writeBlock(
+        gRetractModal.format(98), gAbsIncModal.format(90), gCycleModal.format(81),
+        getCommonCycle(x, y, z, cycle.retract),
+        feedOutput.format(F)
+      );
+      break;
+    case "counter-boring":
+      if (P > 0) {
+        writeBlock(
+          gRetractModal.format(98), gAbsIncModal.format(90), gCycleModal.format(82),
+          getCommonCycle(x, y, z, cycle.retract),
+          "P" + milliFormat.format(P),
+          feedOutput.format(F)
+        );
+      } else {
+        writeBlock(
+          gRetractModal.format(98), gAbsIncModal.format(90), gCycleModal.format(81),
+          getCommonCycle(x, y, z, cycle.retract),
+          feedOutput.format(F)
+        );
+      }
+      break;
+    case "chip-breaking":
+      if ((cycle.accumulatedDepth < cycle.depth) || (P > 0)) {
+        expandCyclePoint(x, y, z);
+      } else {
+        writeBlock(
+          gRetractModal.format(98), gAbsIncModal.format(90), gCycleModal.format(73),
+          getCommonCycle(x, y, z, cycle.retract),
+          "Q" + peckFormat.format(cycle.incrementalDepth),
+          feedOutput.format(F)
+        );
+      }
+      break;
+    case "deep-drilling":
+      if (P > 0) {
+        expandCyclePoint(x, y, z);
+      } else {
+        writeBlock(
+          gRetractModal.format(98), gAbsIncModal.format(90), gCycleModal.format(83),
+          getCommonCycle(x, y, z, cycle.retract),
+          "Q" + peckFormat.format(cycle.incrementalDepth),
+          feedOutput.format(F)
+        );
+      }
+      break;
+    case "tapping":
+    case "right-tapping":
+      writeBlock(
+        gRetractModal.format(98), gAbsIncModal.format(90), gCycleModal.format(84),
+        getCommonCycle(x, y, z, cycle.retract),
+        conditional(P > 0, "P" + milliFormat.format(P)),
+        feedOutput.format(F)
+      );
+      break;
+    case "left-tapping":
+      writeBlock(
+        gRetractModal.format(98), gAbsIncModal.format(90), gCycleModal.format(74),
+        getCommonCycle(x, y, z, cycle.retract),
+        conditional(P > 0, "P" + milliFormat.format(P)),
+        feedOutput.format(F)
+      );
+      break;
+    case "reaming":
+      writeBlock(
+        gRetractModal.format(98), gAbsIncModal.format(90), gCycleModal.format(85),
+        getCommonCycle(x, y, z, cycle.retract),
+        feedOutput.format(F)
+      );
+      break;
+    case "stop-boring":
+      writeBlock(
+        gRetractModal.format(98), gAbsIncModal.format(90), gCycleModal.format(86),
+        getCommonCycle(x, y, z, cycle.retract),
+        conditional(P > 0, "P" + milliFormat.format(P)),
+        feedOutput.format(F)
+      );
+      break;
+    case "boring":
+      if (P > 0) {
+        writeBlock(
+          gRetractModal.format(98), gAbsIncModal.format(90), gCycleModal.format(89),
+          getCommonCycle(x, y, z, cycle.retract),
+          "P" + milliFormat.format(P),
+          feedOutput.format(F)
+        );
+      } else {
+        writeBlock(
+          gRetractModal.format(98), gAbsIncModal.format(90), gCycleModal.format(85),
+          getCommonCycle(x, y, z, cycle.retract),
+          feedOutput.format(F)
+        );
+      }
+      break;
+    default:
+      expandCyclePoint(x, y, z);
+    }
+  } else {
+    if (cycleExpanded) {
+      expandCyclePoint(x, y, z);
+    } else {
+      var _x = xOutput.format(x);
+      var _y = yOutput.format(y);
+      if (!_x && !_y) {
+        xOutput.reset();
+        _x = xOutput.format(x);
+      }
+      writeBlock(_x, _y);
+    }
+  }
+}
+
+function onCycleEnd() {
+  if (!cycleExpanded) {
+    writeBlock(gCycleModal.format(80));
+    zOutput.reset();
+  }
 }
 
 function onSpindleSpeed(spindleSpeed) {
@@ -486,7 +741,9 @@ function onCommand(command) {
   case COMMAND_START_SPINDLE:
     forceSpindleSpeed = false;
     writeBlock(sOutput.format(spindleSpeed), mFormat.format(tool.clockwise ? 3 : 4));
-    writeBlock("G04", "X4.0");
+    if (getProperty("spindleDwell") > 0) {
+      writeBlock("G04", "X" + secFormat.format(getProperty("spindleDwell")));
+    }
     return;
   case COMMAND_LOAD_TOOL:
     if (getProperty("useToolCall")) {
@@ -499,7 +756,7 @@ function onCommand(command) {
     } else {
       machineSimulation({mode:TOOLCHANGE}); // simulate tool change
     }
-    if (getProperty("useM06")) {
+    if (getProperty("useM06") && getProperty("useM101")) {
       writeBlock(mFormat.format(101));
     }
     writeComment(tool.comment);
@@ -530,8 +787,8 @@ function onCommand(command) {
   var mcode = mapCommand[stringId];
   if (mcode != undefined) {
     writeBlock(mFormat.format(mcode));
-    if (command == COMMAND_SPINDLE_CLOCKWISE || command == COMMAND_SPINDLE_COUNTERCLOCKWISE) {
-      writeBlock("G04", "X4.0");
+    if ((command == COMMAND_SPINDLE_CLOCKWISE || command == COMMAND_SPINDLE_COUNTERCLOCKWISE) && getProperty("spindleDwell") > 0) {
+      writeBlock("G04", "X" + secFormat.format(getProperty("spindleDwell")));
     }
   } else {
     onUnsupportedCommand(command);
@@ -539,8 +796,8 @@ function onCommand(command) {
 }
 
 function onSectionEnd() {
-  if (currentSection.isMultiAxis()) {
-    writeBlock(gFeedModeModal.format(94)); // inverse time feed off
+  if (currentSection.isMultiAxis() || gFeedModeModal.getCurrent() == 93) {
+    writeBlock(gFeedModeModal.format(94)); // restore G94 feed-per-minute mode; forces F on next cut (Alarm 4463)
   }
   if (!isLastSection()) {
     if (getNextSection().getTool().coolant != tool.coolant) {
@@ -556,14 +813,21 @@ function onSectionEnd() {
 function writeProgramEnd() {
   onCommand(COMMAND_STOP_SPINDLE);
   setCoolant(COOLANT_OFF);
-  // output G28 home positions directly (avoid G90 from writeRetract)
+  if (state.lengthCompensationActive) {
+    writeBlock(lengthCompOutput.format(lengthCompCodes.cancel)); // G49 cancel tool length compensation
+  }
+  // output G28 home positions directly
   var _xHome = machineConfiguration.hasHomePositionX() ? machineConfiguration.getHomePositionX() : toPreciseUnit(0, MM);
   var _yHome = machineConfiguration.hasHomePositionY() ? machineConfiguration.getHomePositionY() : toPreciseUnit(0, MM);
   var _zHome = machineConfiguration.getRetractPlane() != 0 ? machineConfiguration.getRetractPlane() : toPreciseUnit(0, MM);
   forceModals(gMotionModal, gAbsIncModal);
-  writeBlock(gFormat.format(28), gFormat.format(91), "Z" + xyzFormat.format(_zHome));
-  writeBlock(gFormat.format(28), gFormat.format(91), "X" + xyzFormat.format(_xHome), "Y" + xyzFormat.format(_yHome));
-  writeBlock(mFormat.format(30)); // stop program
+  writeBlock(gAbsIncModal.format(91), gFormat.format(28), "Z" + xyzFormat.format(_zHome));
+  writeBlock(gAbsIncModal.format(91), gFormat.format(28), "X" + xyzFormat.format(_xHome), "Y" + xyzFormat.format(_yHome));
+  writeBlock(gAbsIncModal.format(90));
+  writeBlock(mFormat.format(30)); // stop program and rewind
+  if (getProperty("usePercentSign")) {
+    writeln("%");
+  }
   if (isRedirecting()) {
     closeRedirection();
   }
@@ -1273,55 +1537,69 @@ function machineSimulation(parameters) {
 // <<<<< INCLUDED FROM include_files/commonFunctions.cpi
 // >>>>> INCLUDED FROM include_files/defineMachine.cpi
 function defineMachine() {
-  var useTCP = true;
-  if (false) { // note: setup your machine here
-    var aAxis = createAxis({coordinate:0, table:true, axis:[1, 0, 0], range:[-120, 120], preference:1, tcp:useTCP});
-    var cAxis = createAxis({coordinate:2, table:true, axis:[0, 0, 1], range:[-360, 360], preference:0, tcp:useTCP});
-    machineConfiguration = new MachineConfiguration(aAxis, cAxis);
-
+  var useTCP = false;
+  if (!receivedMachineConfiguration && getProperty("hasAAxis") != "none") {
+    // CubiFab C1 optional 4th-axis A rotary table mounted on Y, rotating about X (right-hand rule)
+    var isWrap360 = getProperty("hasAAxis") == "wrap360";
+    var aAxis = createAxis({
+      coordinate: 0,
+      table     : true,
+      axis      : [1, 0, 0],
+      cyclic    : isWrap360,
+      range     : isWrap360 ? [0, 360] : [-99999, 99999],
+      preference: 0,
+      rapidFeed : getProperty("maxAAxisFeed"),
+      tcp       : useTCP
+    });
+    machineConfiguration = new MachineConfiguration(aAxis);
+    machineConfiguration.setVendor("CubiFab");
+    machineConfiguration.setModel("C1 (4-Axis)");
+    machineConfiguration.setMaximumSpindleSpeed(18000);
+    machineConfiguration.setMaximumFeedrate(toPreciseUnit(5000, MM));
     setMachineConfiguration(machineConfiguration);
-    if (receivedMachineConfiguration) {
-      warning(localize("The provided CAM machine configuration is overwritten by the postprocessor."));
-      receivedMachineConfiguration = false; // CAM provided machine configuration is overwritten
+  }
+
+  if (machineConfiguration.isMultiAxisConfiguration()) {
+    // Enforce user-selected 4-axis feed mode (G93 inverse time by default)
+    var modeProp = getProperty("multiAxisFeedMode");
+    var feedMode = (modeProp == "inverseTime") ? FEED_INVERSE_TIME :
+      (modeProp == "dpm") ? FEED_DPM : FEED_FPM;
+    var maxFeedVal = (feedMode == FEED_INVERSE_TIME) ? getProperty("maxInverseTimeFeed") :
+      (feedMode == FEED_DPM) ? getProperty("maxAAxisFeed") : toPreciseUnit(5000, MM);
+    var feedUnits = (feedMode == FEED_INVERSE_TIME) ? INVERSE_MINUTES :
+      (feedMode == FEED_DPM) ? DPM_COMBINATION : 0;
+
+    if (!receivedMachineConfiguration || modeProp == "inverseTime") {
+      machineConfiguration.setMultiAxisFeedrate(
+        feedMode,
+        maxFeedVal,
+        feedUnits,
+        0.5, // tolerance to determine when the DPM feed has changed
+        1.0  // ratio of rotary accuracy to linear accuracy
+      );
+      setMachineConfiguration(machineConfiguration);
     }
   }
 
   if (!receivedMachineConfiguration) {
     // multiaxis settings
     if (machineConfiguration.isHeadConfiguration()) {
-      machineConfiguration.setVirtualTooltip(false); // translate the pivot point to the virtual tool tip for nonTCP rotary heads
+      machineConfiguration.setVirtualTooltip(false);
     }
 
     // retract / reconfigure
-    var performRewinds = false; // set to true to enable the rewind/reconfigure logic
+    var performRewinds = false;
     if (performRewinds) {
-      machineConfiguration.enableMachineRewinds(); // enables the retract/reconfigure logic
-      safeRetractDistance = (unit == IN) ? 1 : 25; // additional distance to retract out of stock, can be overridden with a property
-      safeRetractFeed = (unit == IN) ? 20 : 500; // retract feed rate
-      safePlungeFeed = (unit == IN) ? 10 : 250; // plunge feed rate
+      machineConfiguration.enableMachineRewinds();
+      safeRetractDistance = 25;
+      safeRetractFeed = 500;
+      safePlungeFeed = 250;
       machineConfiguration.setSafeRetractDistance(safeRetractDistance);
       machineConfiguration.setSafeRetractFeedrate(safeRetractFeed);
       machineConfiguration.setSafePlungeFeedrate(safePlungeFeed);
-      var stockExpansion = new Vector(toPreciseUnit(0.1, IN), toPreciseUnit(0.1, IN), toPreciseUnit(0.1, IN)); // expand stock XYZ values
+      var stockExpansion = new Vector(2.5, 2.5, 2.5);
       machineConfiguration.setRewindStockExpansion(stockExpansion);
     }
-
-    // multi-axis feedrates
-    if (machineConfiguration.isMultiAxisConfiguration()) {
-      machineConfiguration.setMultiAxisFeedrate(
-        useTCP ? FEED_FPM : getProperty("useDPMFeeds") ? FEED_DPM : FEED_INVERSE_TIME,
-        9999.99, // maximum output value for inverse time feed rates
-        getProperty("useDPMFeeds") ? DPM_COMBINATION : INVERSE_MINUTES, // INVERSE_MINUTES/INVERSE_SECONDS or DPM_COMBINATION/DPM_STANDARD
-        0.5, // tolerance to determine when the DPM feed has changed
-        1.0 // ratio of rotary accuracy to linear accuracy for DPM calculations
-      );
-      setMachineConfiguration(machineConfiguration);
-    }
-
-    /* home positions */
-    // machineConfiguration.setHomePositionX(toPreciseUnit(0, IN));
-    // machineConfiguration.setHomePositionY(toPreciseUnit(0, IN));
-    // machineConfiguration.setRetractPlane(toPreciseUnit(0, IN));
   }
 }
 // <<<<< INCLUDED FROM include_files/defineMachine.cpi
@@ -1922,6 +2200,9 @@ function onRapid(_x, _y, _z) {
 // <<<<< INCLUDED FROM include_files/onRapid_fanuc.cpi
 // >>>>> INCLUDED FROM include_files/onLinear_fanuc.cpi
 function onLinear(_x, _y, _z, feed) {
+  if (gFeedModeModal.getCurrent() == 93) {
+    writeBlock(gFeedModeModal.format(94)); // exit G93 before standard linear move; forces F
+  }
   if (pendingRadiusCompensation >= 0) {
     xOutput.reset();
     yOutput.reset();
@@ -1963,6 +2244,9 @@ function onRapid5D(_x, _y, _z, _a, _b, _c) {
     error(localize("Radius compensation mode cannot be changed at rapid traversal."));
     return;
   }
+  if (gFeedModeModal.getCurrent() == 93) {
+    writeBlock(gFeedModeModal.format(94)); // restore G94 on rapid
+  }
   if (!currentSection.isOptimizedForMachine()) {
     forceXYZ();
   }
@@ -1996,6 +2280,7 @@ function onLinear5D(_x, _y, _z, _a, _b, _c, feed, feedMode) {
   var c = currentSection.isOptimizedForMachine() ? cOutput.format(_c) : toolVectorOutputK.format(_c);
   if (feedMode == FEED_INVERSE_TIME) {
     forceFeed();
+    feed = clamp(0.001, feed, getProperty("maxInverseTimeFeed"));
   }
   var f = feedMode == FEED_INVERSE_TIME ? inverseTimeOutput.format(feed) : getFeed(feed);
   var fMode = feedMode == FEED_INVERSE_TIME ? 93 : getProperty("useG95") ? 95 : 94;

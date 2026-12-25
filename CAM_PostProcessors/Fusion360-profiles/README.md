@@ -1,124 +1,64 @@
-# CubiFab C1 Post Processor for Autodesk Fusion (Fusion 360)
+# CubiFab C1 Profile Package for Autodesk Fusion (Fusion 360)
 
-This folder contains the CubiFab C1 post processor for Autodesk Fusion. Use it to generate NC files from toolpaths in the Manufacture workspace.
+This folder provides the complete CubiFab C1 CAM package for Autodesk Fusion, covering **3-axis milling**, **4-axis indexing (3+1)**, **4-axis simultaneous milling (A-axis around X)**, machine configurations, and standard metric tool libraries.
 
-| Item | Value |
-| --- | --- |
-| Post processor file | [CubifabC1.cps](CubifabC1.cps) |
-| Name displayed in Fusion | `Cubifab C1` |
-| Supported configuration | Three-axis milling (X, Y, and Z). |
-| Output file extension | `.nc` |
+## Package Contents
 
-The current Fusion package supports three-axis milling only.
+| Component | Files | Description |
+| :--- | :--- | :--- |
+| Post Processor | [`CubifabC1.cps`](CubifabC1.cps) | Unified 3-axis & 4-axis Fanuc-compatible post processor (`.nc`, `G21` mm / `G20` inch, 14-slot ATC `Txx M6` + `M101`, `G43 Hxx`/`G49`, `G04 X4.0`, `M7` air / `M8` flood, `G81–G89`/`G73` canned cycles, `G93` inverse time feed). |
+| Machine Config (3-Axis) | [`CubifabC1_3Axis.mch`](CubifabC1_3Axis.mch) | 300 × 200 × 150 mm gantry machine definition (X/Z head, Y table, 5000 mm/min, 18000 RPM, 14 ATC tools). |
+| Machine Config (4-Axis) | [`CubifabC1_4Axis.mch`](CubifabC1_4Axis.mch) | Same + table rotary **A-axis around X** (`0–360°` cyclic rollover for breakpoint resume, `G93` inverse time feed). |
+| Tool Libraries | [`Tool Files/`](Tool%20Files/) | Importable `.tools` libraries (All Tools + categorized Flat, Ball, O-Flute, Engraving & Chamfer, Drills, PCB) and `csv/CubifabC1_Tools_Summary.csv`. |
 
-**Metric output only:** Select **Millimeters (mm)** when posting. Imperial (inch) output is not supported and must not be used.
+> **Units (`G21` recommended / `G20` supported):** Metric (**`G21`**, mm) is **recommended** for CubiFab C1. Imperial (`G20`, inch) is also supported by the controller and post processor. Per the controller manual (Alarm 4465), `G21` or `G20` is output on its own standalone line before any other G-codes.
 
-## Install the Post Processor
+---
 
-1. Download or locate `CubifabC1.cps` in this folder.
-2. Start Autodesk Fusion and switch to the **Manufacture** workspace.
-3. Open **Manage > Post Library**.
-4. Under **My posts**, select **Local**.
-5. Click **Import**, select `CubifabC1.cps`, and complete the import.
-6. Confirm that **Cubifab C1** appears in your Local library, then close the Post Library.
+## 1. Install the Post Processor
 
-This installs the post in your personal Local library. For details about library locations and importing posts, see Autodesk's [Post Library documentation](https://help.autodesk.com/cloudhelp/ENU/Fusion-CAM/files/MFG-POSTPROCESSOR-LIBRARY-REF.htm).
+1. Open Autodesk Fusion and switch to the **Manufacture** workspace.
+2. Go to **Manage > Post Library**.
+3. Select **My posts > Local**, click **Import**, and select `CubifabC1.cps`.
+4. Confirm **Cubifab C1 (3-Axis / 4-Axis)** appears in your Local library.
 
-## Generate an NC File
+## 2. Install Machine Configurations
 
-1. Open your design and switch to **Manufacture**.
-2. Create or open a milling setup. Set the stock, work coordinate system, and tools for your job.
-3. Generate and simulate the three-axis toolpaths you want to output.
-4. Select the setup or operations, then choose **Post Process** to open the NC Program dialog.
-5. In the **Post** selector, choose **Choose from Library** or click the folder icon. Open your **Local** library, select **Cubifab C1**, and click **Select**.
-6. Enter the program name, output filename, and destination folder. Set **Units** to **Millimeters (mm)**.
-7. Apply the settings in [Configure the NC Program](#configure-the-nc-program). Before clicking **Post**, confirm **Units = Millimeters (mm)** and **Output tool number = Checked**, then generate the `.nc` file in the selected output folder.
-8. Review the generated NC file, including units, work offsets, the tool and tool-change sequence, and safe retracts.
-9. Simulate, inspect the code, then perform a controlled single-block check without cutting before machining.
+1. Go to **Manage > Machine Library**.
+2. Select **My machines > Local**, click **Import**, and import:
+   - `CubifabC1_3Axis.mch` (for 3-axis jobs)
+   - `CubifabC1_4Axis.mch` (for 4-axis A-axis jobs)
+3. *(Optional 3D Machine Simulation)*: To attach the full 3D machine model (`V2-2608241750.STEP`) for collision simulation inside Fusion, open the imported machine in **Machine Library > Edit > Machine Model > Open Machine Builder**, select your uploaded STEP assembly, assign fixed base / X-gantry / Z-spindle / Y-table / A-rotary components, and save.
 
-Do not run the program if the units, tool-change sequence, or retract path are incorrect.
+## 3. Install Tool Libraries
 
-Dialog labels may vary with the Fusion version or interface language. Autodesk also provides a guide to [selecting a post processor in the NC Program dialog](https://help.autodesk.com/cloudhelp/ENU/Fusion-CAM/files/MFG-REF-NC-PROGRAM-POST-SELECTION.htm).
+1. Go to **Manage > Tool Library**.
+2. Right-click **Local**, select **New folder**, and name it `CubiFab C1`.
+3. Right-click the new folder, click **Import libraries**, and select the `.tools` files in `Tool Files/` (or import `CubifabC1_All_Tools.tools` for the complete 14-slot ATC starter set).
 
-## Configure the NC Program
+---
 
-Use the following settings for XYZ three-axis machining. Review each group in the **Post Process / NC Program** dialog before posting.
+## 4. Key Post Properties
 
-![Fusion 360 NC Program dialog showing the post, output settings, and post properties](imgs/f360_post_snapshot.png)
+| Group | Property | Default | Notes |
+| :--- | :--- | :--- | :--- |
+| Preferences | `Output tool number` (`useToolCall`) | `true` | Outputs `Txx` (warns if `T > 14`). |
+| Preferences | `Output M6` (`useM06`) | `true` | Outputs `M6` tool change. |
+| Preferences | `Output M101 after tool change` (`useM101`) | `true` | Outputs `M101` auto tool length probe immediately after `M6`. |
+| Preferences | `Spindle ramp-up dwell (sec)` (`spindleDwell`) | `4.0` | Outputs `G04 X4.0` after `M3`/`M4` (`X` in seconds per controller manual). |
+| Preferences | `Use canned drilling cycles` (`useCycles`) | `true` | Native `G81/G82/G83/G73/G84/G74/G85/G86/G89` + `G98`/`G80`. |
+| Multi-Axis | `Rotary A-axis (when no Machine Config)` (`hasAAxis`) | `none` | Used only when no `.mch` is selected in Setup. Choose `wrap360` (0–360° rollover, breakpoint-resume friendly) or `continuous`. |
+| Multi-Axis | `4-Axis simultaneous feed mode` (`multiAxisFeedMode`) | `inverseTime` | **`G93` Inverse Time (`1/min`)** outputs per-block `F` and safely switches back to `G94` with re-issued `F`. Also supports `G94 Combined` and `G94 DPM`. |
+| Multi-Axis | `Max A-axis angular velocity` (`maxAAxisFeed`) | `3600 deg/min` | Clamps rotary feedrate calculations. |
+| Home | `Safe Retracts` | `G28` | Supports `G28`, `G53`, or `Clearance Height`. |
 
-The red boxes highlight **Millimeters**, **Output M6**, and **Output tool number**.  Use your own program number, file name, NC Program name, and output folder. The conditions for M6, G28, and helical moves are described below.
+---
 
-### NC Program Settings
+## 5. Verification Before Cutting
 
-| Interface item | Select or enter |
-| --- | --- |
-| Post | **Cubifab C1** / `CubifabC1` |
-| Use machine configuration | Unchecked |
-| Use cascading post | Unchecked |
-| Name / number | Enter the program number, e.g. `1001`. |
-| File name | Enter the NC file name, e.g. `1001`. |
-| Comment | Optional; leave blank if not needed. |
-| Output folder | Select the folder for the generated NC file. |
-| Publish to Fusion hub | Unchecked |
-| NC extension | `.nc` |
-| Units | **Millimeters (mm)** |
-| Open NC file in editor | Checked when you need to review the generated code |
-| Create NC Program / Name | Checked; enter a job-specific name. |
-
-### Preferences and Safe Retracts
-
-| Property | Setting | Use |
-| --- | --- | --- |
-| Split file | **No splitting** | Generates a single NC file. **Split by tool** and **Split by toolpath** are available for workflows requiring separate files. |
-| Output M6 | **Checked**, subject to the condition below. | Outputs `M6` for tool changes. |
-| Output tool number | **Checked** | Outputs tool numbers (`T` codes). Keep checked when using the C1 automatic tool changer. |
-| Safe Retracts | **G28**, subject to the condition below. | Uses the G28 return method for safe retracts. |
-
-Use **M6** and **G28** only after confirming the tool-change workflow and G28 return path for your C1 configuration. If either is unconfirmed, contact technical support before running the program.
-
-### Formats
-
-| Interface item | Setting |
-| --- | --- |
-| Use sequence numbers | **No** |
-| Start sequence number | `10` |
-| Sequence number increment | `1` |
-| Separate words with space | Checked |
-| Write machine | Checked |
-| Write tool list | Checked |
-
-The start number and increment apply when sequence-number output is enabled.
-
-### Built-in Parameters
-
-Keep the following values unless instructed otherwise by technical support.
-
-| Interface item | Setting |
-| --- | --- |
-| Allow helical moves | Checked only when both the controller and post support helical interpolation; otherwise unchecked. |
-| High feedrate mapping | **Preserve rapid movement** |
-| High feedrate | `5000.00 mm/min` |
-| Maximum circular radius | `1000.00 mm` |
-| Minimum chord length | `0.250 mm` |
-| Minimum circular radius | `0.010 mm` |
-| Tolerance | `0.002 mm` |
-
-Enable **Allow helical moves** only after confirming helical-interpolation support for your controller and post.
-
-## Update the Post Processor
-
-When you download a newer `CubifabC1.cps`, import the updated file into your Local Post Library and select that version in your NC Program before posting again. Recheck the configuration above, especially **Units** and **Output tool number**.
-
-## Troubleshooting
-
-| Problem | What to check |
-| --- | --- |
-| Cubifab C1 does not appear in the post list. | Confirm that the file was imported into **My posts > Local**. Check any active library filters and look for the display name **Cubifab C1**. |
-| Fusion uses a different post processor. | Open the NC Program settings and select **Cubifab C1** from your Local library. |
-| Tool-number (`T`) commands are missing. | Check **Output tool number** in the post properties and regenerate the NC file with this option checked. |
-| M6 commands are missing. | Check **Output M6** in the post properties, and confirm the tool-change workflow before enabling it. |
-| Several NC files are generated. | Set **Split file** to **No splitting** if you want one output file. |
-| The program uses inch units or the wrong scale. | Set **Units** to **Millimeters (mm)** and regenerate the NC file. Do not machine with inch output. |
-| The retract path is incorrect or unconfirmed. | Check **Safe Retracts** and the G28 return path for your C1 configuration. Contact technical support before running the program. |
+1. Confirm the unit code (`G21` recommended for mm; `G20` for inch) is on its own standalone line at the top of the `.nc` file (required by Controller Alarm 4465 — do not merge with other G-codes).
+2. Confirm every tool change has `Txx M6` → `M101` → `Sxxxx M3` → `G04 X4.0` → `G43 Z... Hxx`.
+3. For 4-axis simultaneous paths in `G93` mode, verify `G93` is active with `F` on every `G1` line and `G94` + `F` is restored on exit.
+4. Perform a dry run / single-block check before cutting stock.
 
 [Back to C1Profiles](../../README.md)

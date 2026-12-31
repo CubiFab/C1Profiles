@@ -9,7 +9,7 @@ This folder provides the complete CubiFab C1 CAM package for Autodesk Fusion, co
 | Post Processor | [`CubifabC1.cps`](CubifabC1.cps) | Unified 3-axis & 4-axis Fanuc-compatible post processor (`.nc`, `G21` mm / `G20` inch, 14-slot ATC `Txx M6` + `M101`, `G43 Hxx`/`G49`, `G04 X4.0`, `M7` air / `M8` flood, `G81–G89`/`G73` canned cycles, `G93` inverse time feed). |
 | Machine Config (3-Axis) | [`CubifabC1_3Axis.mch`](CubifabC1_3Axis.mch) | 300 × 200 × 150 mm gantry machine definition (X/Z head, Y table, 5000 mm/min, 18000 RPM, 14 ATC tools). |
 | Machine Config (4-Axis) | [`CubifabC1_4Axis.mch`](CubifabC1_4Axis.mch) | Same + table rotary **A-axis around X** (`0–360°` cyclic rollover for breakpoint resume, `G93` inverse time feed). |
-| Tool Libraries | [`Tool Files/`](Tool%20Files/) | Importable `.tools` libraries (All Tools + categorized Flat, Ball, O-Flute, Engraving & Chamfer, Drills, PCB) and `csv/CubifabC1_Tools_Summary.csv`. |
+| Tool Libraries | [`Tool Files/`](Tool%20Files/) | Official CubiFab C1 `.tools` libraries (**710 tools**: All Tools + 7 categories: Flat, Ball, Corner Radius, Taper Flat, Taper Ball, Chamfer, Thread Mills) and `csv/CubifabC1_Tools_Summary.csv`. |
 
 > **Units (`G21` recommended / `G20` supported):** Metric (**`G21`**, mm) is **recommended** for CubiFab C1. Imperial (`G20`, inch) is also supported by the controller and post processor. Per the controller manual (Alarm 4465), `G21` or `G20` is output on its own standalone line before any other G-codes.
 
@@ -34,7 +34,7 @@ This folder provides the complete CubiFab C1 CAM package for Autodesk Fusion, co
 
 1. Go to **Manage > Tool Library**.
 2. Right-click **Local**, select **New folder**, and name it `CubiFab C1`.
-3. Right-click the new folder, click **Import libraries**, and select the `.tools` files in `Tool Files/` (or import `CubifabC1_All_Tools.tools` for the complete 14-slot ATC starter set).
+3. Right-click the new folder, click **Import libraries**, and select the `.tools` files in `Tool Files/` (import `CubifabC1_All_Tools.tools` for all 710 official tools, or import individual category libraries).
 
 ---
 
